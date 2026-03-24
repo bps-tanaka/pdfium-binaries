@@ -1,0 +1,37 @@
+diff --git a/core/fpdfapi/font/cpdf_cidfont.cpp b/core/fpdfapi/font/cpdf_cidfont.cpp
+index e4983a5a3..bf8faabaa 100644
+--- a/core/fpdfapi/font/cpdf_cidfont.cpp
++++ b/core/fpdfapi/font/cpdf_cidfont.cpp
+@@ -560,7 +560,7 @@ FX_RECT CPDF_CIDFont::GetCharBBox(uint32_t charcode) {
+   if (face) {
+     rect = face->GetCharBBox(charcode, glyph_index);
+   }
+-  if (!font_file_ && charset_ == CIDSET_JAPAN1) {
++  if (charset_ == CIDSET_JAPAN1) {
+     uint16_t cid = CIDFromCharCode(charcode);
+     const CIDTransform* pTransform = GetCIDTransform(cid);
+     if (pTransform && !bVert) {
+diff --git a/core/fpdfapi/page/cpdf_textobject.cpp b/core/fpdfapi/page/cpdf_textobject.cpp
+index 6004013c3..60846d6ff 100644
+--- a/core/fpdfapi/page/cpdf_textobject.cpp
++++ b/core/fpdfapi/page/cpdf_textobject.cpp
+@@ -65,6 +65,19 @@ CPDF_TextObject::Item CPDF_TextObject::GetItemInfo(size_t index) const {
+   float fontsize = GetFontSize();
+   info.origin_.x -= fontsize * vertical_origin.x / 1000;
+   info.origin_.y -= fontsize * vertical_origin.y / 1000;
++
++  // Apply CIDTransform origin offset for non-vertical glyphs,
++  // matching the drawing path in cpdf_font.cpp.
++  bool is_vertical_glyph = false;
++  font->GlyphFromCharCode(info.char_code_, &is_vertical_glyph);
++  const CIDTransform* cid_transform = pCIDFont->GetCIDTransform(cid);
++  if (cid_transform && !is_vertical_glyph) {
++    info.origin_.x +=
++        CPDF_CIDFont::CIDTransformToFloat(cid_transform->e) * fontsize;
++    info.origin_.y +=
++        CPDF_CIDFont::CIDTransformToFloat(cid_transform->f) * fontsize;
++  }
++
+   return info;
+ }
+ 
