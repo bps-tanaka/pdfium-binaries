@@ -1,37 +1,63 @@
-diff --git a/core/fpdfapi/font/cpdf_cidfont.cpp b/core/fpdfapi/font/cpdf_cidfont.cpp
-index e4983a5a3..bf8faabaa 100644
---- a/core/fpdfapi/font/cpdf_cidfont.cpp
-+++ b/core/fpdfapi/font/cpdf_cidfont.cpp
-@@ -560,7 +560,7 @@ FX_RECT CPDF_CIDFont::GetCharBBox(uint32_t charcode) {
-   if (face) {
-     rect = face->GetCharBBox(charcode, glyph_index);
-   }
--  if (!font_file_ && charset_ == CIDSET_JAPAN1) {
-+  if (charset_ == CIDSET_JAPAN1) {
-     uint16_t cid = CIDFromCharCode(charcode);
-     const CIDTransform* pTransform = GetCIDTransform(cid);
-     if (pTransform && !bVert) {
-diff --git a/core/fpdfapi/page/cpdf_textobject.cpp b/core/fpdfapi/page/cpdf_textobject.cpp
-index 6004013c3..60846d6ff 100644
---- a/core/fpdfapi/page/cpdf_textobject.cpp
-+++ b/core/fpdfapi/page/cpdf_textobject.cpp
-@@ -65,6 +65,19 @@ CPDF_TextObject::Item CPDF_TextObject::GetItemInfo(size_t index) const {
-   float fontsize = GetFontSize();
-   info.origin_.x -= fontsize * vertical_origin.x / 1000;
-   info.origin_.y -= fontsize * vertical_origin.y / 1000;
+diff --git a/core/fpdftext/cpdf_textpage.cpp b/core/fpdftext/cpdf_textpage.cpp
+index b9ec5f1ee..15e43d26f 100644
+--- a/core/fpdftext/cpdf_textpage.cpp
++++ b/core/fpdftext/cpdf_textpage.cpp
+@@ -1421,18 +1421,46 @@ void CPDF_TextPage::ProcessTextObjectItems(CPDF_TextObject* text_object,
+       char_type = CharType::kNotUnicode;
+     }
+ 
+-    const FX_RECT rect = font->GetCharBBox(item.char_code_);
+-    const float fFontSize = text_object->GetFontSize() / 1000;
+-    CFX_FloatRect char_box(rect.left * fFontSize + item.origin_.x,
+-                           rect.bottom * fFontSize + item.origin_.y,
+-                           rect.right * fFontSize + item.origin_.x,
+-                           rect.top * fFontSize + item.origin_.y);
+-    if (fabsf(char_box.top - char_box.bottom) < kSizeEpsilon) {
+-      char_box.top = char_box.bottom + fFontSize;
+-    }
+-    if (fabsf(char_box.right - char_box.left) < kSizeEpsilon) {
+-      char_box.right =
+-          char_box.left + text_object->GetCharWidth(item.char_code_);
++    CFX_FloatRect char_box;
++    const CPDF_CIDFont* pCIDFont = font->AsCIDFont();
++    if (pCIDFont && pCIDFont->IsVertWriting()) {
++      // For vertical CID fonts, build the char box from vertical metrics
++      // (VertOrigin + VertWidth) to match the drawing path's glyph placement.
++      // GetCharBBox() returns a bbox relative to the horizontal origin, which
++      // does not account for vertical repositioning and causes misaligned
++      // selection rectangles, especially for punctuation/yakumono.
++      const float font_size = text_object->GetFontSize();
++      uint16_t cid = pCIDFont->CIDFromCharCode(item.char_code_);
++      CFX_Point16 vertical_origin = pCIDFont->GetVertOrigin(cid);
++      float offsetx = (vertical_origin.x - 500) * font_size / 1000.0f;
++      float offsety = vertical_origin.y * font_size / 1000.0f;
++      int16_t vert_width = pCIDFont->GetVertWidth(cid);
++      float height = vert_width * font_size / 1000.0f;
 +
-+  // Apply CIDTransform origin offset for non-vertical glyphs,
-+  // matching the drawing path in cpdf_font.cpp.
-+  bool is_vertical_glyph = false;
-+  font->GlyphFromCharCode(info.char_code_, &is_vertical_glyph);
-+  const CIDTransform* cid_transform = pCIDFont->GetCIDTransform(cid);
-+  if (cid_transform && !is_vertical_glyph) {
-+    info.origin_.x +=
-+        CPDF_CIDFont::CIDTransformToFloat(cid_transform->e) * fontsize;
-+    info.origin_.y +=
-+        CPDF_CIDFont::CIDTransformToFloat(cid_transform->f) * fontsize;
-+  }
-+
-   return info;
- }
++      float left = item.origin_.x + offsetx;
++      float right = left + font_size;
++      float top = item.origin_.y + offsety;
++      float bottom = top + height;
++      char_box = CFX_FloatRect(left, bottom, right, top);
++      if (char_box.IsEmpty()) {
++        char_box = CFX_FloatRect(item.origin_.x, item.origin_.y,
++                                 item.origin_.x + font_size,
++                                 item.origin_.y - font_size);
++      }
++    } else {
++      const FX_RECT rect = font->GetCharBBox(item.char_code_);
++      const float fFontSize = text_object->GetFontSize() / 1000;
++      char_box = CFX_FloatRect(rect.left * fFontSize + item.origin_.x,
++                               rect.bottom * fFontSize + item.origin_.y,
++                               rect.right * fFontSize + item.origin_.x,
++                               rect.top * fFontSize + item.origin_.y);
++      if (fabsf(char_box.top - char_box.bottom) < kSizeEpsilon) {
++        char_box.top = char_box.bottom + fFontSize;
++      }
++      if (fabsf(char_box.right - char_box.left) < kSizeEpsilon) {
++        char_box.right =
++            char_box.left + text_object->GetCharWidth(item.char_code_);
++      }
+     }
+     char_box = matrix.TransformRect(char_box);
  
